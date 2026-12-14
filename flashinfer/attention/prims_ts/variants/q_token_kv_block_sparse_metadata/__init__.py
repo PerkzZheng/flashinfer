@@ -51,6 +51,7 @@ from flashinfer.trace.templates.attention import (
 from flashinfer.utils import resolve_enable_pdl
 
 from ...common.scales import GlobalScale, normalize_scale, resolve_scale, scale_types
+from ...common.tuning import AttentionTuning, resolve_attention_tuning
 from .metadata import (
     PlanConfig,
     SparsePlan,
@@ -134,6 +135,7 @@ class QTokenKvBlockSparsePagedTSWrapper:
         sm_scale: Optional[GlobalScale] = None,
         v_scale: GlobalScale = 1.0,
         enable_pdl: Optional[bool] = None,
+        tuning: Optional[AttentionTuning] = None,
     ) -> None:
         """Publish a capacity-only QToken-KvBlock-Sparse-Attention plan.
 
@@ -334,6 +336,9 @@ class QTokenKvBlockSparsePagedTSWrapper:
                 )
         if balanced_scheduler is not None and not isinstance(balanced_scheduler, bool):
             raise TypeError("balanced_scheduler must be None or a bool")
+        softmax_rescale_threshold_log2 = resolve_attention_tuning(
+            tuning, p_dtype=q_dtype
+        )
         candidate = PlanConfig(
             batch_size=batch_size,
             group_size=group_size,
@@ -357,6 +362,8 @@ class QTokenKvBlockSparsePagedTSWrapper:
             sm_scale=sm_scale,
             v_scale=v_scale,
             enable_pdl=enable_pdl,
+            tuning=tuning,
+            softmax_rescale_threshold_log2=softmax_rescale_threshold_log2,
         )
         with self.plan_lock:
             self.config = candidate
@@ -734,6 +741,7 @@ class QTokenKvBlockSparsePagedTSWrapper:
                         kv_scale_factors=kv_scale_factors,
                         balanced_scheduler=config.balanced_scheduler,
                         enable_pdl=config.enable_pdl,
+                        tuning=config.tuning,
                     )
                     self.prepared_key = prepared_key
         assert self.prepared_plan is not None
@@ -1079,6 +1087,7 @@ def prepare_q_token_kv_block_sparse_attention(
     kv_scale_factors: Optional[PagedKVScaleFactors] = None,
     balanced_scheduler: Optional[bool] = None,
     enable_pdl: Optional[bool] = None,
+    tuning: Optional[AttentionTuning] = None,
 ) -> SparsePlan:
     """Prepare one graph-stable metadata-plus-attention QToken-KvBlock-Sparse-Attention launch.
 
@@ -1295,6 +1304,7 @@ def prepare_q_token_kv_block_sparse_attention(
         softmax_scale=scale_qk,
         output_scale=scale_v,
         balanced_scheduler=balanced_scheduler,
+        tuning=tuning,
     )
     # Preparation only binds shapes and storage; attention does not read these
     # outputs until metadata runs. Use its resolved format for the producer.
@@ -1391,6 +1401,7 @@ def q_token_kv_block_sparse_attention_with_paged_kv_cache(
     seq_lens: Optional[torch.Tensor] = None,
     kv_scale_factors: Optional[PagedKVScaleFactors] = None,
     enable_pdl: Optional[bool] = None,
+    tuning: Optional[AttentionTuning] = None,
 ) -> torch.Tensor:
     """Plan and run one QToken-KvBlock-Sparse-Attention launch.
 
@@ -1545,6 +1556,7 @@ def q_token_kv_block_sparse_attention_with_paged_kv_cache(
         sm_scale=sm_scale,
         v_scale=1.0 if v_scale is None else v_scale,
         enable_pdl=enable_pdl,
+        tuning=tuning,
     )
     return wrapper.run(
         q,
